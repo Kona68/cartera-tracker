@@ -1,0 +1,12 @@
+# Configuración local de Claude Code: sólo viaja el launch.json
+.claude/*
+!.claude/launch.json
+.mcp.json
+
+# macOS
+.DS_Store
+
+# Secretos — nunca van al repo, que es público. Viven en Vercel.
+.env
+.env.*
+*.key
