@@ -97,7 +97,7 @@ rentabilidad en porcentaje no se mueva.
 | `api/mep` | argentinadatos, serie histórica del MEP | no |
 | `api/cripto` | CriptoYa (pesos) + CoinGecko (dólares) | no |
 | `api/fundamentals` | SEC EDGAR | no |
-| `api/latido` | Supabase, para que no se pause | no |
+| `api/latido` | Supabase, para que no se pause y para dejar rastro | `SUPABASE_SERVICE_KEY` (opcional) |
 | `api/alertas` | IOL + Resend | `RESEND_API_KEY`, `SUPABASE_SERVICE_KEY` |
 
 **Lo que se probó y no sirve**, para no volver a intentarlo:
@@ -116,6 +116,16 @@ rentabilidad en porcentaje no se mueva.
   existen: hay que volver a desplegar.
 - **Supabase pausa los proyectos gratuitos** tras una semana sin actividad. Ya
   pasó una vez y la app dejó de abrir. Por eso está el cron del latido, diario.
+- **El plan Hobby de Vercel permite dos crons y retiene una hora de logs.** Los
+  dos lugares están tomados por alertas y latido, así que no hay un tercero para
+  `api/fundamentals-sync`, que por eso no corre solo. Y con una hora de
+  retención, un cron que falla a las 21:00 no se puede auditar al día siguiente.
+- **Un cron al que le falta una variable de entorno falla callado, todos los
+  días.** El de alertas devolvía 500 en su primera línea porque en Vercel no
+  estaban `SUPABASE_SERVICE_KEY` ni `RESEND_API_KEY`: `alertas_estado` tenía
+  cero filas y nunca llegó un mail. Si un proceso de fondo tiene que dar una
+  garantía, **tiene que dejar rastro en la base**, porque lo único que se puede
+  auditar después es eso.
 
 ## El modelo de datos
 

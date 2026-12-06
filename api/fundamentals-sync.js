@@ -1,7 +1,22 @@
-// Refresco semanal de fundamentals, disparado por el cron de vercel.json.
+// Refresco de fundamentals del lado del servidor. HOY NO CORRE SOLO: no tiene
+// cron y no lo llama nadie.
+//
+// El comentario anterior decía "disparado por el cron de vercel.json" y era
+// falso. vercel.json tiene dos crons --alertas y latido-- y el plan Hobby
+// permite exactamente dos, así que no queda lugar para un tercero. Un
+// comentario que promete un disparador inexistente es peor que no tenerlo:
+// hace creer que el dato se refresca solo.
+//
+// Mientras tanto el refresco SÍ pasa, pero en el navegador:
+// refrescarFundamentalsSiHaceFalta() en index.html pide /api/fundamentals
+// cuando el dato más nuevo tiene más de 7 días. O sea que esto es la misma
+// cuenta del otro lado, para el día que haya un tercer cron disponible.
 //
 // Va una vez por semana y no todos los días porque estos números cambian una
 // vez por trimestre: pedirlos a diario no agregaría un dato.
+//
+// Para prenderlo haría falta: un slot de cron (plan Pro) o una llamada externa,
+// y la variable SUPABASE_SERVICE_KEY cargada en Vercel, que hoy no está.
 //
 // Variables de entorno: SUPABASE_SERVICE_KEY, CRON_SECRET (opcional).
 import { traerSec, ETFS } from './_sec.js';
