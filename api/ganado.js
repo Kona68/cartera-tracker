@@ -54,10 +54,12 @@ export default async function handler(req, res) {
         animales: l.animales,
         activos: l.activos,
         vendidos: l.vendidos,
-        // Un lote esta cerrado cuando no le queda ningun animal vivo. Se deduce
-        // de los animales y no se guarda como estado, porque un estado guardado
+        // Un lote esta cerrado cuando no le queda ningun animal vivo, y es
+        // "parcial" cuando ya vendio algunos y le quedan otros: el L007 vendio
+        // dos a Selecta y sigue con animales en el campo. Se deduce de los
+        // animales y no se guarda como estado, porque un estado guardado
         // termina contradiciendo a los hechos que lo generaron.
-        estado: l.activos > 0 ? 'abierto' : 'cerrado',
+        estado: l.activos === 0 ? 'cerrado' : (l.vendidos > 0 ? 'parcial' : 'abierto'),
         kgCompra: num(l.kg_compra),
         kgVenta: num(l.kg_venta),
         kgActual: num(l.kg_actual),

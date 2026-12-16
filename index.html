@@ -4648,33 +4648,39 @@ function renderGanado() {
   }
 
   // --- tu parte ---
+  // Lo cobrado NO es solo de los lotes cerrados: un lote puede haber vendido
+  // algunos animales y seguir con otros en el campo, y esa plata ya entro. La
+  // primera version solo miraba los cerrados y se perdia la venta parcial.
+  // La ganancia sale de la vista, que la calcula contra el costo de los
+  // animales efectivamente vendidos y no contra el costo del lote entero.
   const capital = lotes.reduce((a, l) => a + (l.capital || 0), 0) * part;
-  const costoCerr = cerrados.reduce((a, l) => a + (l.costo || 0), 0) * part;
-  const volvio = cerrados.reduce((a, l) => a + (l.ingreso || 0), 0) * part;
-  const ganancia = volvio - costoCerr;
-  const roi = costoCerr > 0 ? ganancia / costoCerr : null;
+  const volvio = lotes.reduce((a, l) => a + (l.ingreso || 0), 0) * part;
+  const ganancia = lotes.reduce((a, l) => a + (l.ganancia || 0), 0) * part;
+  const costoVendido = volvio - ganancia;
+  const roi = costoVendido > 0 ? ganancia / costoVendido : null;
+  const huboVenta = lotes.some(l => (l.ingreso || 0) > 0);
 
   // La reserva se calcula: lo que entro por los lotes vendidos menos el capital
   // de los lotes que se compraron DESPUES de esa venta. Un numero cargado a mano
   // le gana, pero entonces se muestran los dos con la diferencia.
-  const primeraVenta = cerrados.map(l => l.venta).filter(Boolean).sort()[0] || null;
+  const primeraVenta = lotes.map(l => l.venta).filter(Boolean).sort()[0] || null;
   const reinvertido = primeraVenta
     ? lotes.filter(l => l.compra && l.compra >= primeraVenta).reduce((a, l) => a + (l.capital || 0), 0)
     : 0;
-  const entro = cerrados.reduce((a, l) => a + (l.ingreso || 0), 0);
+  const entro = lotes.reduce((a, l) => a + (l.ingreso || 0), 0);
   const calculada = entro - reinvertido;
   const manual = g.reservaManual;
   const reservaTotal = manual != null ? manual : calculada;
   const reserva = reservaTotal * part;
-  const desde = g.desde || (cerrados.map(l => l.venta).filter(Boolean).sort().pop() || null);
+  const desde = g.desde || (lotes.map(l => l.venta).filter(Boolean).sort().pop() || null);
 
   const cls = v => v == null ? '' : (v > 0 ? 'green' : v < 0 ? 'red' : '');
   // Los porcentajes van con coma como el resto de la app: toFixed escribe punto.
   const pc = n => new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + '%';
   const cards = [
     { label: 'Tu capital en ganado', value: fmt(capital), sub: `${(part * 100).toFixed(0)}% de ${lotes.length} lote${lotes.length === 1 ? '' : 's'}` },
-    { label: 'Lo que te volvió', value: cerrados.length ? fmt(volvio) : 'sin ciclos cerrados', cls: '', sub: cerrados.length ? `de ${fmt(costoCerr)} de costo` : 'ningún lote vendido todavía' },
-    { label: 'Ganancia realizada', value: cerrados.length ? fmt(ganancia) : '—', cls: cls(ganancia), sub: roi != null ? `ROI ${pc(roi * 100)}` : 'sin cerrar' },
+    { label: 'Lo que te volvió', value: huboVenta ? fmt(volvio) : 'sin ventas', cls: '', sub: huboVenta ? `de ${fmt(costoVendido)} de costo de lo vendido` : 'ningún animal vendido todavía' },
+    { label: 'Ganancia realizada', value: huboVenta ? fmt(ganancia) : '—', cls: cls(ganancia), sub: roi != null ? `ROI ${pc(roi * 100)}` : 'sin ventas' },
     { label: 'Tu reserva', value: fmt(reserva), cls: '', sub: manual != null ? 'cargada a mano' : 'calculada de los lotes' },
   ];
   document.getElementById('ganadoCards').innerHTML = cards.map(c => `
@@ -4693,7 +4699,7 @@ function renderGanado() {
       <th class="num">Ganancia</th><th class="num">ROI</th><th>Kilos</th><th>Estado</th>
     </tr></thead><tbody>
     ${lotes.map(l => {
-      const gan = l.estado === 'cerrado' ? ((l.ingreso || 0) - (l.costo || 0)) * part : null;
+      const gan = (l.ingreso || 0) > 0 ? (l.ganancia || 0) * part : null;
       const dias = l.compra && (l.venta || hoy)
         ? Math.round((new Date(l.venta || hoy) - new Date(l.compra)) / 86400000) : null;
       return `<tr>
@@ -4703,12 +4709,14 @@ function renderGanado() {
         <td>${l.animales}${l.estado !== 'cerrado' ? `<div style="font-size:11px;color:var(--muted)">${l.activos} vivos</div>` : ''}</td>
         <td class="num">${fmt((l.capital || 0) * part)}</td>
         <td class="num">${fmt((l.costo || 0) * part)}</td>
-        <td class="num">${l.estado === 'cerrado' ? fmt((l.ingreso || 0) * part) : '—'}</td>
+        <td class="num">${(l.ingreso || 0) > 0 ? fmt((l.ingreso || 0) * part) : '—'}</td>
         <td class="num ${cls(gan)}">${gan != null ? fmt(gan) : '—'}</td>
         <td class="num ${cls(l.roi)}">${l.roi != null ? pc(Number(l.roi)) : '—'}</td>
         <td>${kg(l.kgCompra)} → ${kg(l.estado === 'cerrado' ? l.kgVenta : l.kgActual)}
           ${l.estado !== 'cerrado' && l.ultimaPesada ? `<div style="font-size:11px;color:var(--muted)">pesado el ${l.ultimaPesada}</div>` : ''}</td>
-        <td>${l.estado === 'cerrado' ? '<span style="color:var(--muted)">cerrado</span>' : '<span style="color:var(--accent)">abierto</span>'}</td>
+        <td>${l.estado === 'cerrado' ? '<span style="color:var(--muted)">cerrado</span>'
+            : l.estado === 'parcial' ? `<span style="color:var(--yellow)">parcial</span><div style="font-size:11px;color:var(--muted)">${l.vendidos} vendidos, ${l.activos} en el campo</div>`
+            : '<span style="color:var(--accent)">abierto</span>'}</td>
       </tr>`;
     }).join('')}
     </tbody></table>`;
@@ -4799,7 +4807,7 @@ function renderGanado() {
 
   const av = document.getElementById('gan-aviso');
   if (av) av.innerHTML = `<span style="color:var(--muted)">La reserva calculada hoy da <strong>${fmt(calculada)}</strong>:
-    ${fmt(entro)} que entró por ${cerrados.length} lote${cerrados.length === 1 ? '' : 's'} vendido${cerrados.length === 1 ? '' : 's'}
+    ${fmt(entro)} cobrado por animales vendidos
     menos ${fmt(reinvertido)} de capital puesto en lotes comprados después.</span>`;
 }
 
