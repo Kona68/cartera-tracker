@@ -1082,11 +1082,19 @@ function calcPos(p) {
   const cant = parseFloat(p.cant) || 0;
   const precio = parseFloat(p.precio) || 0;
   const tc = state.tc;
-  const tenencia = p.tenenciaManual != null ? p.tenenciaManual : (precio * cant);
-  const costoTotal = ppc * cant;
-  const variacionPct = ppc > 0 ? (precio - ppc) / ppc : 0;
+  // Una tenencia cargada a mano puede tener costo, y hasta ahora no podia: sumaba
+  // al total de la cartera y no sumaba al costo, asi que inflaba la rentabilidad
+  // de todo lo demas y su propio rendimiento se informaba en cero. Con
+  // costoManual la posicion rinde como cualquier otra. Sin el, se comporta igual
+  // que antes, asi que lo ya cargado no cambia.
+  const manual = p.tenenciaManual != null;
+  const tenencia = manual ? p.tenenciaManual : (precio * cant);
+  const costoTotal = manual ? (p.costoManual != null ? p.costoManual : 0) : ppc * cant;
+  const variacionPct = manual
+    ? (p.costoManual > 0 ? (tenencia - p.costoManual) / p.costoManual : 0)
+    : (ppc > 0 ? (precio - ppc) / ppc : 0);
   const variacionARS = precio - ppc;
-  const pnl = p.tenenciaManual != null ? 0 : tenencia - costoTotal;
+  const pnl = manual ? (p.costoManual != null ? tenencia - p.costoManual : 0) : tenencia - costoTotal;
   const pnlUSD = tc > 0 ? pnl / tc : 0;
   const tenenciaUSD = tc > 0 ? tenencia / tc : 0;
   return { tenencia, costoTotal, variacionPct, variacionARS, pnl, pnlUSD, tenenciaUSD };
@@ -4018,6 +4026,10 @@ function showToast(msg) {
 
 function renderAll() {
   renderMeta();
+  // Antes del dashboard a proposito: renderGanado deriva la posicion Ganado de
+  // los lotes, y si corriera despues el total de la cartera se dibujaria sin
+  // ella hasta que alguien abriera la solapa.
+  renderGanado();
   renderDashboard(); renderDetalle(); renderOps();
   renderSnapshotHistory(); renderWeeklyHistory();
   renderLiquidez(); renderAportes(); renderMovimientos(); renderPnlRealizado();
@@ -4636,7 +4648,31 @@ function guardarGanado() {
 function renderGanado() {
   const g = ganadoBase();
   const part = g.participacion;
-  const lotes = g.lotes.slice().sort((a, b) => (a.compra || '').localeCompare(b.compra || ''));
+  // Una venta puede haber cobrado sin poder cargarse en la app de ganado: el
+  // 11/12 se vendieron nueve vacas del L007 y nadie anoto cuales ni los kilos,
+  // asi que alla siguen figurando vivas. La plata entro igual. ventasExtra las
+  // lleva acá, se suman al lote y la pantalla dice que estan cargadas a mano:
+  // es preferible eso a esperar un dato que quizas no aparezca nunca, y mucho
+  // mejor que inventarle kilos a un animal para que la app las acepte.
+  // El costo se prorratea por cabeza, que es como lo reparte la vista.
+  const extras = Array.isArray(g.ventasExtra) ? g.ventasExtra : [];
+  const lotes = g.lotes.map(l => {
+    const mios = extras.filter(e => e.lote === l.codigo);
+    if (!mios.length) return l;
+    const monto = mios.reduce((a, e) => a + (e.monto || 0), 0);
+    const cabezas = mios.reduce((a, e) => a + (e.animales || 0), 0);
+    const costoCabeza = l.animales ? (l.costo || 0) / l.animales : 0;
+    const ultima = mios.map(e => e.fecha).filter(Boolean).sort().pop();
+    return { ...l,
+      ingreso: (l.ingreso || 0) + monto,
+      ganancia: (l.ganancia || 0) + monto - cabezas * costoCabeza,
+      activos: Math.max(0, (l.activos || 0) - cabezas),
+      vendidos: (l.vendidos || 0) + cabezas,
+      venta: [l.venta, ultima].filter(Boolean).sort().pop(),
+      estado: Math.max(0, (l.activos || 0) - cabezas) === 0 ? 'cerrado' : 'parcial',
+      aMano: { monto, cabezas, detalle: mios },
+    };
+  }).sort((a, b) => (a.compra || '').localeCompare(b.compra || ''));
   const cerrados = lotes.filter(l => l.estado === 'cerrado');
   const abiertos = lotes.filter(l => l.estado !== 'cerrado');
   const hoy = new Date().toISOString().slice(0, 10);
@@ -4655,6 +4691,26 @@ function renderGanado() {
     org.innerHTML = `${lotes.length} lote${lotes.length > 1 ? 's' : ''} de la app de ganado, traídos el <strong>${cuando}</strong>${falla}`;
   }
 
+  let afuera = 0, saldo = 0;
+  const pasos = [];
+  lotes.forEach(l => {
+    const sale = [
+      { que: `Compra del ${l.codigo}`, monto: l.capital || 0, cuando: l.compra },
+      { que: `Alimento y gastos del ${l.codigo}`, monto: (l.alimento || 0) + (l.gastos || 0), cuando: null },
+    ];
+    sale.forEach(x => {
+      if (!x.monto) return;
+      saldo -= x.monto;
+      let puso = 0;
+      if (saldo < 0) { puso = -saldo; afuera += puso; saldo = 0; }
+      pasos.push({ ...x, signo: -1, saldo, puso });
+    });
+    if (l.ingreso > 0) {
+      saldo += l.ingreso;
+      pasos.push({ que: `Venta del ${l.codigo}`, monto: l.ingreso, cuando: l.venta, signo: 1, saldo, puso: 0 });
+    }
+  });
+
   // --- tu parte ---
   // Lo cobrado NO es solo de los lotes cerrados: un lote puede haber vendido
   // algunos animales y seguir con otros en el campo, y esa plata ya entro. La
@@ -4671,12 +4727,8 @@ function renderGanado() {
   // La reserva se calcula: lo que entro por los lotes vendidos menos el capital
   // de los lotes que se compraron DESPUES de esa venta. Un numero cargado a mano
   // le gana, pero entonces se muestran los dos con la diferencia.
-  const primeraVenta = lotes.map(l => l.venta).filter(Boolean).sort()[0] || null;
-  const reinvertido = primeraVenta
-    ? lotes.filter(l => l.compra && l.compra >= primeraVenta).reduce((a, l) => a + (l.capital || 0), 0)
-    : 0;
   const entro = lotes.reduce((a, l) => a + (l.ingreso || 0), 0);
-  const calculada = entro - reinvertido;
+  const calculada = saldo;
   const manual = g.reservaManual;
   const reservaTotal = manual != null ? manual : calculada;
   const reserva = reservaTotal * part;
@@ -4735,27 +4787,17 @@ function renderGanado() {
   // cada vez que se pone en negativo, ese faltante es plata que hubo que poner
   // de afuera. Asi se separa lo que de verdad saliste a poner de lo que es el
   // mismo capital dando vueltas, que es la pregunta que no se podia contestar.
-  let afuera = 0, saldo = 0;
-  const pasos = [];
+  const quedan = lotes.reduce((a, l) => a + (l.activos || 0), 0);
+  const aMano = lotes.filter(l => l.aMano);
+
+  let valorAnimales = 0, animalesSinPesada = 0;
   lotes.forEach(l => {
-    const sale = [
-      { que: `Compra del ${l.codigo}`, monto: l.capital || 0, cuando: l.compra },
-      { que: `Alimento y gastos del ${l.codigo}`, monto: (l.alimento || 0) + (l.gastos || 0), cuando: null },
-    ];
-    sale.forEach(x => {
-      if (!x.monto) return;
-      saldo -= x.monto;
-      let puso = 0;
-      if (saldo < 0) { puso = -saldo; afuera += puso; saldo = 0; }
-      pasos.push({ ...x, signo: -1, saldo, puso });
-    });
-    if (l.ingreso > 0) {
-      saldo += l.ingreso;
-      pasos.push({ que: `Venta del ${l.codigo}`, monto: l.ingreso, cuando: l.venta, signo: 1, saldo, puso: 0 });
-    }
+    if (!l.activos) return;
+    const kgProm = l.kgActual && l.animales ? l.kgActual / l.animales : null;
+    if (kgProm && g.precioKgVivo) valorAnimales += l.activos * kgProm * g.precioKgVivo;
+    else animalesSinPesada += l.activos;
   });
 
-  const quedan = lotes.reduce((a, l) => a + (l.activos || 0), 0);
   document.getElementById('ganadoCadena').innerHTML = !lotes.length ? '' : `
     <table style="width:100%"><thead><tr>
       <th>Paso</th><th>Cuándo</th><th class="num">Tu parte</th><th class="num">Tuviste que poner</th><th class="num">Queda en efectivo</th>
@@ -4768,6 +4810,10 @@ function renderGanado() {
       <td class="num">${fmt(x.saldo * part)}</td>
     </tr>`).join('')}
     </tbody></table>
+    ${aMano.map(l => `<div style="margin-top:16px;padding:12px;border:1px solid var(--yellow);border-radius:6px;color:var(--yellow);font-size:13px;line-height:1.6">
+      De la venta del <strong>${l.codigo}</strong>, <strong>${fmt(l.aMano.monto * part)}</strong> por ${l.aMano.cabezas} animales
+      están <strong>cargados a mano acá</strong> y todavía no en la app de ganado, porque no se anotó cuáles ni los kilos.
+      ${l.aMano.detalle.map(e => e.nota).filter(Boolean).join(' ')}</div>`).join('')}
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-top:24px;padding-top:20px;border-top:1px solid var(--border)">
       <div><div class="card-label">Pusiste de afuera</div>
         <div style="font-size:20px;font-family:var(--display)">${fmt(afuera * part)}</div>
@@ -4778,14 +4824,51 @@ function renderGanado() {
           : afuera > 0 ? pc((saldo / afuera - 1) * 100) + ' sobre lo que pusiste' : 'sin aporte propio'}</div></div>
       <div><div class="card-label">Y además</div>
         <div style="font-size:20px;font-family:var(--display)">${quedan} ${quedan === 1 ? 'animal' : 'animales'}</div>
-        <div class="card-sub">sin vender, no valuados acá</div></div>
+        <div class="card-sub">${!quedan ? 'todo vendido'
+          : valorAnimales > 0 ? `valen unos ${fmt(valorAnimales * part)}, estimado`
+          : 'sin pesada, no se pueden valuar'}</div></div>
     </div>`;
+
+  // --- el ganado como una posicion mas de la cartera ---
+  // Facu pidio que esto cuente en la inversion general y en rendimientos, y la
+  // unica forma de que no se desincronice es que NO se cargue a mano: la
+  // posicion se deriva de los mismos lotes cada vez que se mira la solapa. El
+  // costo es lo que tuvo que poner de afuera -no la suma de los lotes, que es
+  // el mismo capital dando vueltas- y la tenencia es la plata cobrada que
+  // todavia tiene mas lo que valen los animales sin vender.
+  //
+  // Los animales sin vender se valuan con los kilos de la ultima pesada y el
+  // precio del kilo vivo. Es una estimacion y la pantalla lo dice: valuarlos en
+  // cero seria afirmar que no valen nada, que es tan falso como inventarles un
+  // peso de hoy.
+  const posCosto = Math.round(afuera * part);
+  const posValor = Math.round((saldo + valorAnimales) * part);
+  if (posCosto > 0 || posValor > 0) {
+    const nota = `Derivado de la app de ganado. ${quedan} sin vender`
+      + (valorAnimales > 0 ? `, valuados con la última pesada y el kilo vivo` : '')
+      + (animalesSinPesada ? `; ${animalesSinPesada} sin pesada, no valuados` : '') + '.';
+    let pos = state.positions.find(x => x.ticket === 'Ganado');
+    if (!pos) {
+      pos = { ticket: 'Ganado', tipo: 'Ganado', sector: 'Ganado', ppc: 0, cant: 0,
+              precio: 0, precioUSD: 0, fecha: lotes[0].compra, tc: state.tc };
+      state.positions.push(pos);
+    }
+    // Guardar solo si de verdad cambio: renderGanado corre cada vez que se abre
+    // la solapa y guardar en cada render seria escribir la cartera por mirarla.
+    if (pos.tenenciaManual !== posValor || pos.costoManual !== posCosto || pos.nota !== nota) {
+      pos.tenenciaManual = posValor;
+      pos.costoManual = posCosto;
+      pos.nota = nota;
+      saveState();
+      if (typeof renderDashboard === 'function') renderDashboard();
+    }
+  }
 
   // --- lo que cuesta esperar ---
   const box = document.getElementById('ganadoReserva');
   const partes = [];
 
-  if (manual != null && Math.abs(manual - calculada) > 1) {
+  if (manual != null && Math.abs(manual - calculada) > 1) {   // los dos en plata de la operacion
     partes.push(`<div style="padding:12px;border:1px solid var(--yellow);border-radius:6px;margin-bottom:20px;color:var(--yellow);font-size:13px;line-height:1.6">
       Los dos números no coinciden y se muestran los dos: cargado a mano <strong>${fmt(manual)}</strong>,
       calculado de los lotes <strong>${fmt(calculada)}</strong>, diferencia <strong>${fmt(manual - calculada)}</strong>.
@@ -4866,9 +4949,9 @@ function renderGanado() {
   const ki = document.getElementById('gan-kgvivo'); if (ki) ki.value = g.precioKgVivo != null ? g.precioKgVivo : '';
 
   const av = document.getElementById('gan-aviso');
-  if (av) av.innerHTML = `<span style="color:var(--muted)">La reserva calculada hoy da <strong>${fmt(calculada)}</strong>:
-    ${fmt(entro)} cobrado por animales vendidos
-    menos ${fmt(reinvertido)} de capital puesto en lotes comprados después.</span>`;
+  if (av) av.innerHTML = `<span style="color:var(--muted)">La reserva calculada hoy da <strong>${fmt(calculada * part)}</strong>:
+    ${fmt(entro * part)} cobrado por animales vendidos, menos lo que se volvió a poner en
+    lotes, alimento y gastos. Es el saldo con que cierra la cadena de acá arriba.</span>`;
 }
 
 // =========================================================
