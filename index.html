@@ -851,6 +851,14 @@
 
     <div class="table-wrap" style="margin-bottom:20px">
       <div class="table-header">
+        <div class="table-title">La cadena del capital</div>
+        <div style="font-size:11px;color:var(--muted)">De lo primero que pusiste hasta lo que hay hoy</div>
+      </div>
+      <div id="ganadoCadena" style="padding:24px"></div>
+    </div>
+
+    <div class="table-wrap" style="margin-bottom:20px">
+      <div class="table-header">
         <div class="table-title">Lo que cuesta esperar</div>
         <div style="font-size:11px;color:var(--muted)">La reserva en efectivo, medida en dólares y en kilos de animal</div>
       </div>
@@ -4720,6 +4728,58 @@ function renderGanado() {
       </tr>`;
     }).join('')}
     </tbody></table>`;
+
+  // --- la cadena del capital ---
+  // Un lote se compra con lo que dejo el anterior, asi que los lotes no son
+  // inversiones sueltas: son un ciclo. La cadena corre el saldo lote por lote y
+  // cada vez que se pone en negativo, ese faltante es plata que hubo que poner
+  // de afuera. Asi se separa lo que de verdad saliste a poner de lo que es el
+  // mismo capital dando vueltas, que es la pregunta que no se podia contestar.
+  let afuera = 0, saldo = 0;
+  const pasos = [];
+  lotes.forEach(l => {
+    const sale = [
+      { que: `Compra del ${l.codigo}`, monto: l.capital || 0, cuando: l.compra },
+      { que: `Alimento y gastos del ${l.codigo}`, monto: (l.alimento || 0) + (l.gastos || 0), cuando: null },
+    ];
+    sale.forEach(x => {
+      if (!x.monto) return;
+      saldo -= x.monto;
+      let puso = 0;
+      if (saldo < 0) { puso = -saldo; afuera += puso; saldo = 0; }
+      pasos.push({ ...x, signo: -1, saldo, puso });
+    });
+    if (l.ingreso > 0) {
+      saldo += l.ingreso;
+      pasos.push({ que: `Venta del ${l.codigo}`, monto: l.ingreso, cuando: l.venta, signo: 1, saldo, puso: 0 });
+    }
+  });
+
+  const quedan = lotes.reduce((a, l) => a + (l.activos || 0), 0);
+  document.getElementById('ganadoCadena').innerHTML = !lotes.length ? '' : `
+    <table style="width:100%"><thead><tr>
+      <th>Paso</th><th>Cuándo</th><th class="num">Tu parte</th><th class="num">Tuviste que poner</th><th class="num">Queda en efectivo</th>
+    </tr></thead><tbody>
+    ${pasos.map(x => `<tr>
+      <td>${x.signo > 0 ? '↓' : '↑'} ${x.que}</td>
+      <td style="color:var(--muted)">${x.cuando || '—'}</td>
+      <td class="num ${x.signo > 0 ? 'green' : ''}">${x.signo > 0 ? '+' : '−'} ${fmt(x.monto * part)}</td>
+      <td class="num ${x.puso ? 'red' : ''}">${x.puso ? fmt(x.puso * part) : '—'}</td>
+      <td class="num">${fmt(x.saldo * part)}</td>
+    </tr>`).join('')}
+    </tbody></table>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-top:24px;padding-top:20px;border-top:1px solid var(--border)">
+      <div><div class="card-label">Pusiste de afuera</div>
+        <div style="font-size:20px;font-family:var(--display)">${fmt(afuera * part)}</div>
+        <div class="card-sub">todo lo demás es el mismo capital dando vueltas</div></div>
+      <div><div class="card-label">Tenés hoy en efectivo</div>
+        <div style="font-size:20px;font-family:var(--display)" class="${saldo > afuera ? 'green' : ''}">${fmt(saldo * part)}</div>
+        <div class="card-sub">${quedan > 0 ? `el ciclo no terminó: faltan ${quedan} por vender`
+          : afuera > 0 ? pc((saldo / afuera - 1) * 100) + ' sobre lo que pusiste' : 'sin aporte propio'}</div></div>
+      <div><div class="card-label">Y además</div>
+        <div style="font-size:20px;font-family:var(--display)">${quedan} ${quedan === 1 ? 'animal' : 'animales'}</div>
+        <div class="card-sub">sin vender, no valuados acá</div></div>
+    </div>`;
 
   // --- lo que cuesta esperar ---
   const box = document.getElementById('ganadoReserva');
