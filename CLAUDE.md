@@ -56,6 +56,34 @@ número es el que importa. Y es el que más rápido envejece, porque
 `precio_kg_vivo` no tiene fecha en la app de ganado: la pantalla avisa que si
 está viejo, el número está viejo.
 
+**El ganado cuenta en la cartera, y su posición no se carga: se deriva.** La
+posición *Ganado* sale de los mismos lotes cada vez que se dibuja la cartera, así
+que no se puede desincronizar. El costo es **lo que hubo que poner de afuera** —no
+la suma de los lotes, que es el mismo capital dando vueltas— y la tenencia es la
+plata cobrada que todavía está más lo que valen los animales sin vender, estimados
+con la última pesada y el kilo vivo. Valuarlos en cero sería afirmar que no valen
+nada, que es tan falso como inventarles un peso de hoy, así que la pantalla dice
+que es una estimación. Se guarda sólo cuando el número cambia: guardar en cada
+render sería escribir la cartera por mirarla.
+
+**Una tenencia cargada a mano puede llevar costo, y antes no podía.** Sumaba al
+total de la cartera y **no** sumaba al costo, así que inflaba la rentabilidad de
+todo lo demás y su propio rendimiento se informaba en cero. Con `costoManual`
+rinde como cualquier otra; sin él se comporta igual que antes, así que lo ya
+cargado no cambió. **Las tres cuentas de cripto siguen sin costo**, y hasta que lo
+tengan la rentabilidad de la cartera se lee alta.
+
+**Una venta puede haber cobrado sin poder cargarse en la app de ganado.** El 11/12
+se vendieron nueve vacas del L007 y nadie anotó cuáles ni los kilos, así que allá
+siguen figurando vivas; la plata entró igual. `ventasExtra` las lleva acá, se suman
+al lote con el costo prorrateado por cabeza —que es como lo reparte la vista— y la
+pantalla avisa que están cargadas a mano. Es preferible a esperar un dato que
+quizás no aparezca, y mucho mejor que inventarle kilos a un animal para que la app
+las acepte. **Y no se pueden contar dos veces**: si el lote deja de tener tantos
+animales vivos como los que la venta a mano dice haber vendido, es que esa venta ya
+entró allá, así que acá deja de sumarse y sale un aviso rojo pidiendo que se saque
+la carga manual.
+
 **La reserva se calcula y un número cargado a mano no la pisa en silencio.** Sale
 de lo que entró por los lotes vendidos menos el capital de los comprados después.
 Si se carga otro, **se muestran los dos con la diferencia**. El 15/12 los dos no

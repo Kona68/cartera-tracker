@@ -4663,6 +4663,11 @@ function renderGanado() {
     const cabezas = mios.reduce((a, e) => a + (e.animales || 0), 0);
     const costoCabeza = l.animales ? (l.costo || 0) / l.animales : 0;
     const ultima = mios.map(e => e.fecha).filter(Boolean).sort().pop();
+    // Si el lote ya no tiene tantos animales vivos como los que la venta a mano
+    // dice haber vendido, es que esa venta ENTRO en la app de ganado: sumarla
+    // nuevamente la contaria dos veces. En ese caso no se aplica y se avisa,
+    // que es el unico final que no deja un numero inflado dando vueltas.
+    if ((l.activos || 0) < cabezas) return { ...l, extraDeMas: { monto, cabezas } };
     return { ...l,
       ingreso: (l.ingreso || 0) + monto,
       ganancia: (l.ganancia || 0) + monto - cabezas * costoCabeza,
@@ -4789,6 +4794,7 @@ function renderGanado() {
   // mismo capital dando vueltas, que es la pregunta que no se podia contestar.
   const quedan = lotes.reduce((a, l) => a + (l.activos || 0), 0);
   const aMano = lotes.filter(l => l.aMano);
+  const duplicados = lotes.filter(l => l.extraDeMas);
 
   let valorAnimales = 0, animalesSinPesada = 0;
   lotes.forEach(l => {
@@ -4810,6 +4816,10 @@ function renderGanado() {
       <td class="num">${fmt(x.saldo * part)}</td>
     </tr>`).join('')}
     </tbody></table>
+    ${duplicados.map(l => `<div style="margin-top:16px;padding:12px;border:1px solid var(--red);border-radius:6px;color:var(--red);font-size:13px;line-height:1.6">
+      La venta de <strong>${fmt(l.extraDeMas.monto * part)}</strong> por ${l.extraDeMas.cabezas} animales del
+      <strong>${l.codigo}</strong> que estaba cargada a mano <strong>ya entró en la app de ganado</strong>, así que
+      acá dejó de sumarse para no contarla dos veces. Sacala de la carga manual para que este aviso desaparezca.</div>`).join('')}
     ${aMano.map(l => `<div style="margin-top:16px;padding:12px;border:1px solid var(--yellow);border-radius:6px;color:var(--yellow);font-size:13px;line-height:1.6">
       De la venta del <strong>${l.codigo}</strong>, <strong>${fmt(l.aMano.monto * part)}</strong> por ${l.aMano.cabezas} animales
       están <strong>cargados a mano acá</strong> y todavía no en la app de ganado, porque no se anotó cuáles ni los kilos.
