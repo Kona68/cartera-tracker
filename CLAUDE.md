@@ -40,6 +40,29 @@ llamadas existan, y que llaves y paréntesis cierren.
 inventado. Vale para los fundamentals que faltan, para las series que arrancan
 tarde y para los precios estimados, que van marcados como tales.
 
+**El ganado es la otra mitad del patrimonio y vivía en otra app.** Los animales,
+su alimento y su venta están en la base de la carnicería; acá entra el ciclo de
+cada lote por `api/ganado`, que **sólo lee**. La fuente de verdad sigue siendo
+allá: si las dos se contradicen, manda la de los animales. Lo que north agrega es
+lo que allá no se puede ver — **cuánto de eso es tuyo** (`participacion`, que por
+ahora es la mitad) y **qué cuesta la plata quieta entre un lote y el siguiente**.
+
+**Entre dos lotes la plata está en efectivo, y esperar no es gratis.** La reserva
+se mide en dólares con la serie del MEP que la app ya tiene, y sobre todo **en
+kilos de animal**, que es lo que de verdad va a comprar. Medido del 8/8 al 15/12
+de 2026 la reserva perdió 8,23% en dólares y **28,95% de poder de compra de
+ganado**: el kilo vivo subió mucho más rápido que el dólar, así que el segundo
+número es el que importa. Y es el que más rápido envejece, porque
+`precio_kg_vivo` no tiene fecha en la app de ganado: la pantalla avisa que si
+está viejo, el número está viejo.
+
+**La reserva se calcula y un número cargado a mano no la pisa en silencio.** Sale
+de lo que entró por los lotes vendidos menos el capital de los comprados después.
+Si se carga otro, **se muestran los dos con la diferencia**. El 15/12 los dos no
+coincidían y la diferencia era **exactamente el capital del L007**, o sea que la
+pregunta de fondo es si ese lote salió de esa venta. Elegir uno sin saber por qué
+difieren sería tapar el problema. Vacío es "se calcula sola", no cero.
+
 **Un estado defendible e invisible es un bug.** El caso que más caro salió: el
 guardado en la nube fallaba y la app mostraba "Guardado local (sin conexión)"
 en gris, que desaparecía a los dos segundos. Se perdió una semana de carga. Hoy
@@ -99,6 +122,7 @@ rentabilidad en porcentaje no se mueva.
 | `api/fundamentals` | SEC EDGAR | no |
 | `api/latido` | Supabase, para que no se pause y para dejar rastro | `SUPABASE_SERVICE_KEY` (opcional) |
 | `api/alertas` | IOL + Resend | `RESEND_API_KEY`, `SUPABASE_SERVICE_KEY` |
+| `api/ganado` | la base de la carnicería, vistas `v_ganado_*` | `SELECTA_URL`, `SELECTA_SERVICE_KEY` (opcionales) |
 
 **Lo que se probó y no sirve**, para no volver a intentarlo:
 

@@ -270,6 +270,7 @@
   <div class="tab" onclick="showTab('graficos')">Gráficos</div>
   <div class="tab" onclick="showTab('retiro')">Retiro</div>
   <div class="tab" onclick="showTab('liquidez')">Liquidez</div>
+  <div class="tab" onclick="showTab('ganado')">Ganado</div>
   <div class="tab" onclick="showTab('cargar')">Cargar Operación</div>
 </div>
 
@@ -834,6 +835,61 @@
     </div>
   </div>
 
+  <!-- GANADO -->
+  <div id="tab-ganado" class="section">
+    <div class="summary-grid" id="ganadoCards"></div>
+
+    <div id="ganadoOrigen" style="font-size:12px;color:var(--muted);margin-bottom:20px"></div>
+
+    <div class="table-wrap" style="margin-bottom:20px">
+      <div class="table-header">
+        <div class="table-title">Los ciclos</div>
+        <div style="font-size:11px;color:var(--muted)">Lo que se puso, lo que costó engordarlo y lo que volvió</div>
+      </div>
+      <div id="ganadoLotes" style="overflow-x:auto"></div>
+    </div>
+
+    <div class="table-wrap" style="margin-bottom:20px">
+      <div class="table-header">
+        <div class="table-title">Lo que cuesta esperar</div>
+        <div style="font-size:11px;color:var(--muted)">La reserva en efectivo, medida en dólares y en kilos de animal</div>
+      </div>
+      <div id="ganadoReserva" style="padding:24px"></div>
+    </div>
+
+    <div class="form-section" style="border-color:rgba(0,119,255,0.3)">
+      <div class="form-title" style="color:var(--accent2)">◈ Tu parte, la reserva y el precio del kilo</div>
+      <p style="color:var(--muted);font-size:12px;margin-bottom:20px;line-height:1.6">
+        La participación es qué porcentaje de cada lote pusiste vos: todas las cifras de arriba
+        son tu parte, no la del negocio entero. La reserva se calcula sola —lo que entró por los
+        lotes vendidos menos el capital de los que se compraron después— y si cargás un número
+        distinto se muestran los dos con la diferencia, porque elegir uno sin saber por qué
+        difieren es tapar el problema. Vacío significa calculada, no cero.
+      </p>
+      <div style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px">
+        <div class="field" style="min-width:140px">
+          <label>Tu participación (%)</label>
+          <input type="number" id="gan-part" step="any" placeholder="50">
+        </div>
+        <div class="field" style="min-width:180px">
+          <label>Reserva en efectivo (ARS)</label>
+          <input type="number" id="gan-reserva" step="any" placeholder="se calcula sola">
+        </div>
+        <div class="field" style="min-width:160px">
+          <label>En efectivo desde</label>
+          <input type="date" id="gan-desde">
+        </div>
+        <div class="field" style="min-width:170px">
+          <label>Kilo vivo hoy (ARS)</label>
+          <input type="number" id="gan-kgvivo" step="any" placeholder="de la app de ganado">
+        </div>
+        <button class="btn" onclick="guardarGanado()">Guardar</button>
+        <button class="btn" style="background:transparent;color:var(--accent2);border:1px solid var(--accent2)" onclick="sincronizarGanado(true)">Traer de la app de ganado</button>
+      </div>
+      <div id="gan-aviso" style="font-size:12px;line-height:1.6"></div>
+    </div>
+  </div>
+
   <!-- CARGAR -->
   <div id="tab-cargar" class="section">
     <div style="display:flex;gap:0;margin-bottom:24px;border:1px solid var(--border);border-radius:8px;overflow:hidden;width:fit-content">
@@ -1083,6 +1139,7 @@ function showTab(name) {
   if (name === 'fundamentals') renderFundamentals();
   if (name === 'cartera') renderCustodios();
   if (name === 'liquidez') { renderLiquidez(); renderAportes(); renderMovimientos(); renderManuales(); }
+  if (name === 'ganado') renderGanado();
 }
 
 // =========================================================
@@ -4488,6 +4545,262 @@ async function supabaseLoad(key) {
   if (!res.ok) return null;
   const rows = await res.json();
   return rows.length ? rows[0].data : null;
+}
+
+
+// =========================================================
+// GANADO
+// =========================================================
+// La plata del ganado es la otra mitad del patrimonio y vivia en otra app: los
+// animales, su alimento y su venta estan en la base de la carniceria. Por eso el
+// ROI de lo que Facu puso ahi no entraba nunca al acumulado de north, y habia que
+// mirar dos pantallas para saber cuanto rinde.
+//
+// Los lotes se traen de /api/ganado y se guardan en el state: si el endpoint no
+// contesta -o le falta la clave- la pantalla muestra lo ultimo traido y DICE de
+// cuando es, en vez de quedarse en blanco.
+//
+// Entre un lote y el siguiente la plata queda en efectivo y eso tiene un costo
+// que no se ve en ningun lado. Por eso la reserva se mide en dolares (con la
+// serie del MEP que la app ya tiene) y en kilos de animal, que es lo que de
+// verdad va a comprar: es la unica forma de que esperar deje de parecer gratis.
+
+function ganadoBase() {
+  if (!state.ganado) state.ganado = {};
+  const g = state.ganado;
+  if (g.participacion == null) g.participacion = 0.5;
+  if (!Array.isArray(g.lotes)) g.lotes = [];
+  return g;
+}
+
+// El MEP de una fecha: el ultimo punto en o antes de esa fecha. Devuelve null
+// cuando la serie todavia no cargo, y la pantalla lo dice en vez de inventar.
+function mepEnFecha(fecha) {
+  const m = (typeof historia !== 'undefined' && historia) ? historia['MEP'] : null;
+  if (!m || !m.length) return null;
+  let previo = null;
+  for (const p of m) { if (p.fecha <= fecha) previo = p; else break; }
+  return previo ? previo.precio : null;
+}
+
+async function sincronizarGanado(avisar) {
+  const g = ganadoBase();
+  try {
+    const r = await fetch('/api/ganado');
+    const d = await r.json();
+    if (d.origen === 'selecta') {
+      g.lotes = d.lotes || [];
+      g.sincronizadoAl = d.sincronizadoAl;
+      g.origen = 'selecta';
+      if (d.precioKgVivo && g.precioKgVivo == null) g.precioKgVivo = d.precioKgVivo;
+      await saveState();
+      if (avisar) { renderGanado(); showSyncStatus('✓ ganado al día', 'var(--accent)'); }
+      return d;
+    }
+    g.ultimoIntento = { cuando: new Date().toISOString(), origen: d.origen, motivo: d.motivo };
+    if (avisar) renderGanado();
+    return d;
+  } catch (e) {
+    g.ultimoIntento = { cuando: new Date().toISOString(), origen: 'no se pudo', motivo: String(e.message || e) };
+    if (avisar) renderGanado();
+    return null;
+  }
+}
+
+function guardarGanado() {
+  const g = ganadoBase();
+  const part = num(document.getElementById('gan-part').value);
+  const res = document.getElementById('gan-reserva').value.trim();
+  const desde = document.getElementById('gan-desde').value;
+  const kv = document.getElementById('gan-kgvivo').value.trim();
+
+  if (part > 0 && part <= 100) g.participacion = part / 100;
+  // Vacio es null y no cero: null significa "se calcula sola", cero seria
+  // afirmar que no hay reserva.
+  g.reservaManual = res === '' ? null : Number(res);
+  g.desde = desde || null;
+  g.precioKgVivo = kv === '' ? null : Number(kv);
+
+  saveState();
+  renderGanado();
+}
+
+function renderGanado() {
+  const g = ganadoBase();
+  const part = g.participacion;
+  const lotes = g.lotes.slice().sort((a, b) => (a.compra || '').localeCompare(b.compra || ''));
+  const cerrados = lotes.filter(l => l.estado === 'cerrado');
+  const abiertos = lotes.filter(l => l.estado !== 'cerrado');
+  const hoy = new Date().toISOString().slice(0, 10);
+
+  // --- de donde salen los numeros ---
+  const org = document.getElementById('ganadoOrigen');
+  if (!lotes.length) {
+    org.innerHTML = g.ultimoIntento
+      ? `Sin lotes cargados. El último intento de traerlos (${g.ultimoIntento.cuando.slice(0, 10)}) dijo <strong>${g.ultimoIntento.origen}</strong>: ${g.ultimoIntento.motivo}`
+      : 'Sin lotes cargados todavía. Tocá <strong>Traer de la app de ganado</strong>.';
+  } else {
+    const cuando = g.sincronizadoAl ? g.sincronizadoAl.slice(0, 10) : 'sin fecha';
+    const falla = g.ultimoIntento && g.ultimoIntento.origen !== 'selecta'
+      ? ` · el último intento de refrescar falló: ${g.ultimoIntento.motivo}`
+      : '';
+    org.innerHTML = `${lotes.length} lote${lotes.length > 1 ? 's' : ''} de la app de ganado, traídos el <strong>${cuando}</strong>${falla}`;
+  }
+
+  // --- tu parte ---
+  const capital = lotes.reduce((a, l) => a + (l.capital || 0), 0) * part;
+  const costoCerr = cerrados.reduce((a, l) => a + (l.costo || 0), 0) * part;
+  const volvio = cerrados.reduce((a, l) => a + (l.ingreso || 0), 0) * part;
+  const ganancia = volvio - costoCerr;
+  const roi = costoCerr > 0 ? ganancia / costoCerr : null;
+
+  // La reserva se calcula: lo que entro por los lotes vendidos menos el capital
+  // de los lotes que se compraron DESPUES de esa venta. Un numero cargado a mano
+  // le gana, pero entonces se muestran los dos con la diferencia.
+  const primeraVenta = cerrados.map(l => l.venta).filter(Boolean).sort()[0] || null;
+  const reinvertido = primeraVenta
+    ? lotes.filter(l => l.compra && l.compra >= primeraVenta).reduce((a, l) => a + (l.capital || 0), 0)
+    : 0;
+  const entro = cerrados.reduce((a, l) => a + (l.ingreso || 0), 0);
+  const calculada = entro - reinvertido;
+  const manual = g.reservaManual;
+  const reservaTotal = manual != null ? manual : calculada;
+  const reserva = reservaTotal * part;
+  const desde = g.desde || (cerrados.map(l => l.venta).filter(Boolean).sort().pop() || null);
+
+  const cls = v => v == null ? '' : (v > 0 ? 'green' : v < 0 ? 'red' : '');
+  // Los porcentajes van con coma como el resto de la app: toFixed escribe punto.
+  const pc = n => new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + '%';
+  const cards = [
+    { label: 'Tu capital en ganado', value: fmt(capital), sub: `${(part * 100).toFixed(0)}% de ${lotes.length} lote${lotes.length === 1 ? '' : 's'}` },
+    { label: 'Lo que te volvió', value: cerrados.length ? fmt(volvio) : 'sin ciclos cerrados', cls: '', sub: cerrados.length ? `de ${fmt(costoCerr)} de costo` : 'ningún lote vendido todavía' },
+    { label: 'Ganancia realizada', value: cerrados.length ? fmt(ganancia) : '—', cls: cls(ganancia), sub: roi != null ? `ROI ${pc(roi * 100)}` : 'sin cerrar' },
+    { label: 'Tu reserva', value: fmt(reserva), cls: '', sub: manual != null ? 'cargada a mano' : 'calculada de los lotes' },
+  ];
+  document.getElementById('ganadoCards').innerHTML = cards.map(c => `
+    <div class="card">
+      <div class="card-label">${c.label}</div>
+      <div class="card-value ${c.cls || ''}">${c.value}</div>
+      <div class="card-sub">${c.sub}</div>
+    </div>`).join('');
+
+  // --- los ciclos ---
+  const kg = n => n == null ? '—' : new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(n) + ' kg';
+  document.getElementById('ganadoLotes').innerHTML = !lotes.length ? '' : `
+    <table><thead><tr>
+      <th>Lote</th><th>Compra</th><th>Venta</th><th>Animales</th>
+      <th class="num">Tu capital</th><th class="num">Tu costo</th><th class="num">Te volvió</th>
+      <th class="num">Ganancia</th><th class="num">ROI</th><th>Kilos</th><th>Estado</th>
+    </tr></thead><tbody>
+    ${lotes.map(l => {
+      const gan = l.estado === 'cerrado' ? ((l.ingreso || 0) - (l.costo || 0)) * part : null;
+      const dias = l.compra && (l.venta || hoy)
+        ? Math.round((new Date(l.venta || hoy) - new Date(l.compra)) / 86400000) : null;
+      return `<tr>
+        <td><strong>${l.codigo}</strong><div style="font-size:11px;color:var(--muted)">${l.desc || ''}</div></td>
+        <td>${l.compra || '—'}</td>
+        <td>${l.venta || '—'}${dias != null ? `<div style="font-size:11px;color:var(--muted)">${dias} días</div>` : ''}</td>
+        <td>${l.animales}${l.estado !== 'cerrado' ? `<div style="font-size:11px;color:var(--muted)">${l.activos} vivos</div>` : ''}</td>
+        <td class="num">${fmt((l.capital || 0) * part)}</td>
+        <td class="num">${fmt((l.costo || 0) * part)}</td>
+        <td class="num">${l.estado === 'cerrado' ? fmt((l.ingreso || 0) * part) : '—'}</td>
+        <td class="num ${cls(gan)}">${gan != null ? fmt(gan) : '—'}</td>
+        <td class="num ${cls(l.roi)}">${l.roi != null ? pc(Number(l.roi)) : '—'}</td>
+        <td>${kg(l.kgCompra)} → ${kg(l.estado === 'cerrado' ? l.kgVenta : l.kgActual)}
+          ${l.estado !== 'cerrado' && l.ultimaPesada ? `<div style="font-size:11px;color:var(--muted)">pesado el ${l.ultimaPesada}</div>` : ''}</td>
+        <td>${l.estado === 'cerrado' ? '<span style="color:var(--muted)">cerrado</span>' : '<span style="color:var(--accent)">abierto</span>'}</td>
+      </tr>`;
+    }).join('')}
+    </tbody></table>`;
+
+  // --- lo que cuesta esperar ---
+  const box = document.getElementById('ganadoReserva');
+  const partes = [];
+
+  if (manual != null && Math.abs(manual - calculada) > 1) {
+    partes.push(`<div style="padding:12px;border:1px solid var(--yellow);border-radius:6px;margin-bottom:20px;color:var(--yellow);font-size:13px;line-height:1.6">
+      Los dos números no coinciden y se muestran los dos: cargado a mano <strong>${fmt(manual)}</strong>,
+      calculado de los lotes <strong>${fmt(calculada)}</strong>, diferencia <strong>${fmt(manual - calculada)}</strong>.
+      Se usa el cargado a mano.</div>`);
+  }
+
+  if (!desde) {
+    partes.push('<div style="color:var(--muted)">Sin fecha desde la que está en efectivo: cargala abajo y se mide cuánto costó esperar.</div>');
+  } else {
+    const m0 = mepEnFecha(desde), m1 = mepEnFecha(hoy);
+    const dias = Math.round((new Date(hoy) - new Date(desde)) / 86400000);
+    if (!m0 || !m1) {
+      partes.push('<div style="color:var(--muted)">La serie del MEP todavía no cargó, así que no se puede medir en dólares. Abrí la solapa Rendimiento y volvé.</div>');
+    } else {
+      const usd0 = reserva / m0, usd1 = reserva / m1;
+      const perdido = usd0 - usd1;
+      partes.push(`
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-bottom:20px">
+          <div><div class="card-label">En efectivo desde</div>
+            <div style="font-size:18px;font-family:var(--display)">${desde}</div>
+            <div class="card-sub">${dias} días</div></div>
+          <div><div class="card-label">Valía</div>
+            <div style="font-size:18px;font-family:var(--display)">${fmtUSD(usd0)}</div>
+            <div class="card-sub">MEP ${fmt(m0)}</div></div>
+          <div><div class="card-label">Vale hoy</div>
+            <div style="font-size:18px;font-family:var(--display)">${fmtUSD(usd1)}</div>
+            <div class="card-sub">MEP ${fmt(m1)}</div></div>
+          <div><div class="card-label">Diferencia en dólares</div>
+            <div style="font-size:18px;font-family:var(--display)" class="${perdido > 0 ? 'red' : 'green'}">${fmtUSD(usd1 - usd0)}</div>
+            <div class="card-sub">${pc((usd1 / usd0 - 1) * 100)} quieta</div></div>
+        </div>`);
+    }
+
+    // Lo que de verdad importa no es el dolar: es cuanto animal compra. El precio
+    // de referencia es el de la ultima compra, que es lo que efectivamente se pago.
+    const ultCompra = lotes.filter(l => l.capital && l.kgCompra).sort((a, b) => (a.compra || '').localeCompare(b.compra || '')).pop();
+    const pagado = ultCompra ? ultCompra.capital / ultCompra.kgCompra : null;
+    const hoyKg = g.precioKgVivo;
+    if (!pagado || !hoyKg) {
+      partes.push(`<div style="color:var(--muted);font-size:13px">Para medirla en kilos de animal falta ${!pagado ? 'un lote con kilos de compra' : 'el precio del kilo vivo de hoy'}: cargalo abajo.</div>`);
+    } else {
+      const k0 = reserva / pagado, k1 = reserva / hoyKg;
+      partes.push(`
+        <div style="border-top:1px solid var(--border);padding-top:20px">
+          <div class="card-label" style="margin-bottom:14px">Y lo que importa: cuánto animal compra</div>
+          <div style="font-size:14px;line-height:2">
+            Al precio que pagaste en <strong>${ultCompra.codigo}</strong> (${fmt(pagado)} el kilo, ${ultCompra.compra}):
+              <strong>${kg(k0)}</strong><br>
+            Al precio del kilo vivo de hoy (${fmt(hoyKg)}):
+              <strong>${kg(k1)}</strong><br>
+            <span class="${k1 < k0 ? 'red' : 'green'}">Diferencia: <strong>${kg(Math.abs(k0 - k1))}</strong>
+              (${pc((k1 / k0 - 1) * 100)} de poder de compra de ganado)</span>
+          </div>
+          <div style="color:var(--muted);font-size:12px;margin-top:14px;line-height:1.6">
+            El precio del kilo vivo sale de la app de ganado y no tiene fecha: si está viejo, este número
+            está viejo. Es el dato que más conviene mantener al día, porque es el que dice cuánto cuesta esperar.
+          </div>
+        </div>`);
+    }
+  }
+
+  // Un lote abierto sin pesada reciente no se puede valuar, y suponerlo seria
+  // inventar: se dice cuantos dias hace que nadie lo pesa.
+  abiertos.forEach(l => {
+    if (!l.ultimaPesada) return;
+    const d = Math.round((new Date(hoy) - new Date(l.ultimaPesada)) / 86400000);
+    if (d > 45) partes.push(`<div style="margin-top:20px;padding:12px;border:1px solid var(--yellow);border-radius:6px;color:var(--yellow);font-size:13px;line-height:1.6">
+      <strong>${l.codigo}</strong> no se pesa hace <strong>${d} días</strong> (última: ${l.ultimaPesada}).
+      Mientras tanto sus kilos de hoy no se saben, así que su valor no se estima: aparece con los kilos de la última pesada.</div>`);
+  });
+
+  box.innerHTML = partes.join('');
+
+  // --- el formulario, con lo que hay guardado ---
+  const pi = document.getElementById('gan-part'); if (pi) pi.value = (part * 100).toFixed(0);
+  const ri = document.getElementById('gan-reserva'); if (ri) ri.value = manual != null ? manual : '';
+  const di = document.getElementById('gan-desde'); if (di) di.value = desde || '';
+  const ki = document.getElementById('gan-kgvivo'); if (ki) ki.value = g.precioKgVivo != null ? g.precioKgVivo : '';
+
+  const av = document.getElementById('gan-aviso');
+  if (av) av.innerHTML = `<span style="color:var(--muted)">La reserva calculada hoy da <strong>${fmt(calculada)}</strong>:
+    ${fmt(entro)} que entró por ${cerrados.length} lote${cerrados.length === 1 ? '' : 's'} vendido${cerrados.length === 1 ? '' : 's'}
+    menos ${fmt(reinvertido)} de capital puesto en lotes comprados después.</span>`;
 }
 
 // =========================================================
